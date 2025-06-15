@@ -301,12 +301,13 @@ class DatabaseManager:
             member_id (int): The ID of the member.
 
         Returns:
-            pandas.DataFrame: A DataFrame containing the member's transaction history,
-                              or an empty DataFrame if an error occurs or no transactions found.
+            tuple: A tuple containing:
+                - pandas.DataFrame: Member's transaction history. Empty if error/no transactions.
+                - float: Total amount paid by the member. 0.0 if error/no transactions.
         """
         if not self.conn:
             print("Database connection not established.")
-            return pd.DataFrame()
+            return pd.DataFrame(), 0.0
 
         query = """
             SELECT
@@ -329,13 +330,17 @@ class DatabaseManager:
         """
         try:
             df = pd.read_sql_query(query, self.conn, params=(member_id,))
-            return df
+            if not df.empty:
+                total_amount = df['amount'].sum()
+                return df, float(total_amount)
+            else:
+                return pd.DataFrame(), 0.0
         except sqlite3.Error as e:
             print(f"Error fetching transaction history for member ID {member_id}: {e}")
-            return pd.DataFrame()
+            return pd.DataFrame(), 0.0
         except Exception as e:
             print(f"An unexpected error occurred while fetching transaction history for member ID {member_id}: {e}")
-            return pd.DataFrame()
+            return pd.DataFrame(), 0.0
 
     def get_filtered_transactions(self, start_date=None, end_date=None, member_name_search=None, transaction_type=None):
         """
@@ -404,48 +409,98 @@ class DatabaseManager:
             print(f"An unexpected error occurred while fetching filtered transactions: {e}")
             return pd.DataFrame()
 
-    def perform_book_closing(self, month, year):
+    def get_latest_closed_month(self):
         """
-        Placeholder for performing the book closing operations for a given month and year.
-        Actual financial logic for summarizing transactions, generating reports,
-        or marking a period as closed would go here.
+        Queries monthly_reports to find the most recent entry.
+
+        Returns:
+            dict: A dictionary with 'month' and 'year' of the latest closed period,
+                  or None if no entries are found or an error occurs.
+        """
+        if not self.conn:
+            print("Database connection not established.")
+            return None
+        query = "SELECT month, year FROM monthly_reports ORDER BY year DESC, month DESC LIMIT 1;"
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(query)
+            result = cursor.fetchone()
+            if result:
+                return {"month": result[0], "year": result[1]}
+            return None
+        except sqlite3.Error as e:
+            print(f"Error fetching latest closed month: {e}")
+            return None
+
+    def close_books_for_month(self, month, year):
+        """
+        Calculates total income for the given month and year, and records it in the monthly_reports table.
 
         Args:
             month (int): The month (1-12) for which to close books.
             year (int): The year for which to close books.
 
         Returns:
-            bool: True if the operation was notionally successful, False otherwise.
+            tuple: (success_boolean, message_string)
+                   e.g., (True, "Books for 7/2023 closed. Total income: 5000.00")
+                         (False, "Books for 7/2023 are already closed.")
+                         (False, "Error closing books: database error")
         """
         if not self.conn:
-            print("Database connection not established.")
-            return False
+            return False, "Database connection not established."
 
-        print(f"Attempting to close books for {month:02d}-{year}.")
-        # In a real implementation, this would involve:
-        # 1. Querying transactions for the given month and year.
-        # 2. Calculating summaries (total revenue, new members, renewals, etc.).
-        # 3. Storing these summaries in a dedicated table (e.g., monthly_financial_summary).
-        # 4. Potentially marking transactions as "closed" or "accounted_for".
-        # 5. Error handling and transaction management (commit/rollback).
-
-        # For this placeholder, we'll just log the action.
-        # We could simulate creating a dummy record or performing a simple check.
+        # Check if already closed
         try:
-            # Example: Log to a hypothetical table or just print
-            # cursor = self.conn.cursor()
-            # cursor.execute("INSERT INTO monthly_closures (year, month, status) VALUES (?, ?, ?)", (year, month, 'CLOSED'))
-            # self.conn.commit()
-            print(f"Successfully closed books for {month:02d}-{year} (Placeholder Action).")
-            return True
+            cursor = self.conn.cursor()
+            cursor.execute("SELECT id FROM monthly_reports WHERE month = ? AND year = ?", (month, year))
+            if cursor.fetchone():
+                return False, f"Books for {month}/{year} are already closed."
         except sqlite3.Error as e:
-            print(f"Error during book closing for {month:02d}-{year}: {e}")
-            if self.conn:
-                self.conn.rollback()
-            return False
-        except Exception as e:
-            print(f"An unexpected error occurred during book closing for {month:02d}-{year}: {e}")
-            return False
+            print(f"Error checking if books are closed: {e}")
+            return False, f"Error checking book status: {e}"
+
+        # Calculate total income for the month
+        # Income transactions: 'renewal', 'payment', 'new_subscription'
+        # Excludes 'expense'
+        start_date = f"{year}-{month:02d}-01"
+        if month == 12:
+            end_date = f"{year+1}-01-01" # Next year, first day
+        else:
+            end_date = f"{year}-{(month+1):02d}-01" # Next month, first day
+
+        income_query = """
+            SELECT SUM(amount)
+            FROM transactions
+            WHERE transaction_date >= ? AND transaction_date < ?
+            AND type IN ('renewal', 'payment', 'new_subscription');
+        """
+        total_income = 0.0
+        try:
+            cursor.execute(income_query, (start_date, end_date))
+            result = cursor.fetchone()
+            if result and result[0] is not None:
+                total_income = float(result[0])
+        except sqlite3.Error as e:
+            print(f"Error calculating total income: {e}")
+            return False, f"Error calculating total income: {e}"
+
+        # Insert into monthly_reports
+        closing_date_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        insert_query = """
+            INSERT INTO monthly_reports (month, year, total_income, closing_date)
+            VALUES (?, ?, ?, ?)
+        """
+        try:
+            cursor.execute(insert_query, (month, year, total_income, closing_date_str))
+            self.conn.commit()
+            return True, f"Books for {month}/{year} closed successfully. Total income: {total_income:.2f}"
+        except sqlite3.IntegrityError: # Handles UNIQUE constraint (month, year) again, just in case.
+            self.conn.rollback()
+            return False, f"Books for {month}/{year} are already closed (IntegrityError)."
+        except sqlite3.Error as e:
+            self.conn.rollback()
+            print(f"Error inserting into monthly_reports: {e}")
+            return False, f"Error saving monthly report: {e}"
 
     def add_renewal_transaction(self, member_id, plan_id, transaction_date, amount, payment_method):
         """

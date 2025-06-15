@@ -15,7 +15,8 @@ def init_db():
         cursor.execute("DROP TABLE IF EXISTS members")
         cursor.execute("DROP TABLE IF EXISTS plans")
         cursor.execute("DROP TABLE IF EXISTS transactions")
-        cursor.execute("DROP TABLE IF EXISTS book_closing")
+        cursor.execute("DROP TABLE IF EXISTS book_closing") # Old name, will be monthly_reports
+        cursor.execute("DROP TABLE IF EXISTS monthly_reports") # New name
 
         # Create members table
         cursor.execute("""
@@ -70,23 +71,23 @@ def init_db():
         # Ensured transaction_date and amount are NOT NULL as they are essential.
         # plan_id can be NULL as per instruction "can be NULL"
 
-        # Create book_closing table
+        # Create monthly_reports table (replaces book_closing)
         cursor.execute("""
-            CREATE TABLE book_closing (
+            CREATE TABLE monthly_reports (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 month INTEGER NOT NULL CHECK(month >= 1 AND month <= 12),
                 year INTEGER NOT NULL,
-                closing_date TEXT NOT NULL UNIQUE
+                total_income REAL NOT NULL,
+                closing_date TEXT NOT NULL,
+                UNIQUE (month, year)
             )
         """)
-        # Removed: total_revenue REAL NOT NULL - Not in new spec
-        # Removed: total_expenses REAL DEFAULT 0 - Not in new spec
-        # Removed: net_profit REAL NOT NULL - Not in new spec
-        # Removed: closed_by TEXT - Not in new spec
-        # Added: month, year with checks. closing_date made UNIQUE and NOT NULL.
+        # Added: total_income REAL NOT NULL
+        # Changed: closing_date is NOT NULL, but not necessarily UNIQUE itself.
+        # Added: UNIQUE constraint on (month, year) combination.
 
         conn.commit()
-        print("Database schema updated and initialized successfully.")
+        print("Database schema updated and initialized successfully with monthly_reports table.")
     except sqlite3.Error as e:
         print(f"Error initializing database: {e}")
     finally:

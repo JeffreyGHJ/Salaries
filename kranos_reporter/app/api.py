@@ -197,12 +197,16 @@ def get_member_transactions_api(member_id):
     if not db_manager:
         return jsonify({"error": "Database service not available"}), 503
     try:
-        transactions_df = db_manager.get_member_transaction_history(member_id)
-        if transactions_df is None: # Should return empty df on error, but for safety
-            return jsonify({"error": "Failed to retrieve transactions due to an internal issue."}), 500
+        transactions_df, total_amount = db_manager.get_member_transaction_history(member_id)
+        # transactions_df could be empty, which is fine.
+        # total_amount would be 0.0 in that case.
 
         transactions_json = transactions_df.to_dict(orient='records')
-        return jsonify(transactions_json)
+        response_data = {
+            "transactions": transactions_json,
+            "total_amount": total_amount
+        }
+        return jsonify(response_data)
     except Exception as e:
         app.logger.error(f"Error in get_member_transactions_api for member ID {member_id}: {e}")
         return jsonify({"error": f"An unexpected error occurred: {str(e)}"}), 500
@@ -263,15 +267,32 @@ def close_books_api():
         return jsonify({"error": "Invalid input: month and year must be integers."}), 400
 
     try:
-        success = db_manager.perform_book_closing(month, year)
+        success, message = db_manager.close_books_for_month(month, year)
         if success:
-            return jsonify({"message": f"Books successfully closed for {month:02d}-{year}."}), 200
+            return jsonify({"message": message}), 200
         else:
-            # This generic message is used because the db_manager placeholder
-            # doesn't give specific reasons for failure yet.
-            return jsonify({"error": f"Failed to close books for {month:02d}-{year}. Check server logs."}), 500
+            # Check if the message indicates books are already closed
+            if "already closed" in message.lower():
+                return jsonify({"error": message}), 409 # Conflict
+            return jsonify({"error": message}), 500 # Internal server error for other failures
     except Exception as e:
         app.logger.error(f"Error in close_books_api for {month:02d}-{year}: {e}")
+        return jsonify({"error": f"An unexpected error occurred: {str(e)}"}), 500
+
+@app.route('/api/latest_closed_month', methods=['GET'])
+def get_latest_closed_month_api():
+    if not db_manager:
+        return jsonify({"error": "Database service not available"}), 503
+    try:
+        latest_closed = db_manager.get_latest_closed_month()
+        if latest_closed:
+            return jsonify(latest_closed), 200
+        else:
+            # Return 200 with nulls or an empty object if no month is closed yet,
+            # rather than 404, as it's not an error state.
+            return jsonify({"month": None, "year": None}), 200
+    except Exception as e:
+        app.logger.error(f"Error in get_latest_closed_month_api: {e}")
         return jsonify({"error": f"An unexpected error occurred: {str(e)}"}), 500
 
 if __name__ == '__main__':
