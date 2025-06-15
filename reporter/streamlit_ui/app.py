@@ -75,28 +75,30 @@ with tab2:
         st.subheader("Add New Plan")
         new_plan_name = st.text_input("Plan Name")
         new_plan_duration = st.number_input("Duration (days)", min_value=1, step=1)
+        new_plan_price = st.number_input("Price", min_value=0.0, format="%.2f")
+        new_plan_type = st.text_input("Type")
         plan_submitted = st.form_submit_button("Save Plan")
 
         if plan_submitted:
-            if new_plan_name and new_plan_duration:
+            if new_plan_name and new_plan_duration and new_plan_price >= 0 and new_plan_type:
                 # Call the API to add the plan
-                response = api.add_plan(new_plan_name, int(new_plan_duration))
+                response = api.add_plan(new_plan_name, int(new_plan_duration), float(new_plan_price), new_plan_type)
                 if "successfully" in str(response).lower(): # Check if response indicates success
                     st.success(response)
                     # Streamlit should rerun and refresh the table below automatically
                 else:
                     st.error(response)
             else:
-                st.error("Please provide both Plan Name and Duration.")
+                st.error("Please provide Plan Name, Duration, Price (>=0), and Type.")
 
     st.markdown("---") # Separator
 
     st.subheader("All Plans")
-    all_plans = api.get_all_plans_with_inactive() # Fetches active and inactive
+    all_plans = api.get_all_plans() # Fetches all plans
     if all_plans:
-        # DatabaseManager.get_all_plans_with_inactive returns:
-        # (plan_id, plan_name, duration_days, is_active)
-        plans_data = [{"ID": p[0], "Name": p[1], "Duration (days)": p[2], "Active": "Yes" if p[3] else "No"} for p in all_plans]
+        # api.get_all_plans returns:
+        # (id, name, duration, price, type)
+        plans_data = [{"ID": p[0], "Name": p[1], "Duration (days)": p[2], "Price": p[3], "Type": p[4]} for p in all_plans]
         st.dataframe(plans_data)
     else:
         st.write("No plans found.")
@@ -157,7 +159,7 @@ with tab4:
 
     # Fetching data for dropdowns
     members_data = api.get_all_members()  # (member_id, client_name, phone, join_date, is_active)
-    plans_data = api.get_all_plans()  # (plan_id, plan_name, duration_days, is_active) - Assuming this gets active plans
+    plans_data = api.get_all_plans()  # (id, name, duration, price, type)
 
     member_display_list = ["No members available"]
     member_name_to_id = {}
@@ -168,14 +170,18 @@ with tab4:
     plan_display_list = ["No plans available"]
     plan_name_to_id = {}
     if plans_data:
-        # Assuming get_all_plans returns (plan_id, plan_name, duration_days, is_active)
-        # And we only want active plans if not already filtered by the API method
-        active_plans = [p for p in plans_data if p[3]] # Filter for active plans (is_active == True at index 3)
-        if not active_plans and plans_data: # If all plans are inactive
-            plan_display_list = ["No active plans available"]
-        elif active_plans:
-            plan_display_list = [f"{name} (ID: {pid})" for pid, name, _, _ in active_plans]
-            plan_name_to_id = {f"{name} (ID: {pid})": pid for pid, name, _, _ in active_plans}
+        # get_all_plans returns (id, name, duration, price, type)
+        # For the dropdown, we're interested in all plans, not just "active" ones by a specific flag,
+        # as the concept of "active" plan for new transactions might just mean it's available for selection.
+        # If a distinction is needed (e.g. some plans are archived and shouldn't be used for new transactions),
+        # the API or DB layer would need to support that (e.g. a 'status' column in the plans table).
+        # For now, all plans returned by get_all_plans are considered selectable.
+        active_plans = plans_data # Use all plans returned
+        if not active_plans: # Handles if plans_data is empty
+            plan_display_list = ["No plans available"] # Default message if empty
+        else:
+            plan_display_list = [f"{name} (ID: {pid})" for pid, name, _, _, _ in active_plans]
+            plan_name_to_id = {f"{name} (ID: {pid})": pid for pid, name, _, _, _ in active_plans}
 
 
     with st.form("add_transaction_form"):

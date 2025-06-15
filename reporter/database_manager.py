@@ -130,21 +130,6 @@ class DatabaseManager:
             logging.error(f"Database error while updating plan {plan_id}: {e}", exc_info=True)
             return False, f"Database error while updating plan {plan_id}: {e}"
 
-    def set_plan_active_status(self, plan_id: int, is_active: bool) -> Tuple[bool, str]:
-        try:
-            cursor = self.conn.cursor()
-            cursor.execute(
-                "UPDATE plans SET is_active = ? WHERE plan_id = ?",
-                (is_active, plan_id)
-            )
-            self.conn.commit()
-            if cursor.rowcount > 0:
-                return True, "Plan status updated successfully."
-            return False, "Failed to update plan status. Plan not found."
-        except sqlite3.Error as e:
-            logging.error(f"Database error for plan {plan_id} status update: {e}", exc_info=True)
-            return False, f"Database error while setting active status for plan {plan_id}: {e}"
-
     def get_plan_by_id(self, plan_id: int) -> Optional[tuple]:
         try:
             cursor = self.conn.cursor()
@@ -164,17 +149,6 @@ class DatabaseManager:
             return cursor.fetchall()
         except sqlite3.Error as e:
             logging.error(f"Database error fetching all plans: {e}", exc_info=True) # Updated log message
-            return []
-
-    def get_all_plans_with_inactive(self) -> list: # This method might be redundant now or needs re-evaluation
-        try:
-            cursor = self.conn.cursor()
-            # is_active column is removed. This method now behaves like get_all_plans.
-            # Consider removing this method or adapting its purpose if there's a new distinction.
-            cursor.execute("SELECT id, name, duration, price, type FROM plans ORDER BY name ASC")
-            return cursor.fetchall()
-        except sqlite3.Error as e:
-            logging.error(f"Database error fetching all plans (previously with inactive): {e}", exc_info=True) # Updated log
             return []
 
     def get_member_id_from_transaction(self, transaction_id: int) -> Optional[int]:
@@ -387,14 +361,16 @@ class DatabaseManager:
     def get_or_create_plan_id(self, name: str, duration: int, price: int, type_text: str) -> int | None: # Added price and type
         try:
             cursor = self.conn.cursor()
-            # Search by name and duration, assuming this combination should be unique for get_or_create logic
+            # Search by name and duration
             cursor.execute("SELECT id FROM plans WHERE name = ? AND duration = ?", (name, duration))
             result = cursor.fetchone()
-            if result: return result[0]
-            # Column names updated, price and type added
+            if result:
+                return result[0]
+
+            # If no existing plan is found, insert a new one
             cursor.execute("INSERT INTO plans (name, duration, price, type) VALUES (?, ?, ?, ?)", (name, duration, price, type_text))
             self.conn.commit()
-            logging.info(f"Created new plan via get_or_create: {name}, {duration} days, Price: {price}, Type: {type_text}") # Log updated
+            logging.info(f"Created new plan via get_or_create: {name}, {duration} days, Price: {price}, Type: {type_text}")
             return cursor.lastrowid
         except sqlite3.Error as e:
             logging.error(f"DB error in get_or_create_plan_id for '{name}': {e}", exc_info=True)
