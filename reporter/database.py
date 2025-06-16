@@ -3,6 +3,29 @@ import os
 
 DB_FILE = "reporter/data/kranos_data.db"
 
+# [2025-06-16] Updated to include all historical plans from GC.csv for data migration.
+PLANS = [
+    # MMA Mastery Plans
+    ("MMA Mastery", 15, 3000),
+    ("MMA Mastery", 30, 4500),
+    ("MMA Mastery", 60, 4000),
+    ("MMA Mastery", 90, 12969),
+    ("MMA Mastery", 180, 28500),
+
+    # MMA Focus Plans
+    ("MMA Focus", 30, 3500),
+    ("MMA Focus", 60, 5500),
+    ("MMA Focus", 90, 11319),
+    ("MMA Focus", 180, 16000),
+    ("MMA Focus", 360, 13000), # Note: CSV has 360 days, not 365
+
+    # MMS Focus Plans (Likely a typo in the source data)
+    ("MMS Focus", 60, 5500),
+
+    # Other Plans
+    ("MMA Day Pass", 3, 900)
+]
+
 
 def create_database(db_name: str):
     """
@@ -58,7 +81,8 @@ def create_database(db_name: str):
             membership_type TEXT, -- 'New' or 'Renewal'
             is_active BOOLEAN,
             FOREIGN KEY (member_id) REFERENCES members(id),
-            FOREIGN KEY (plan_id) REFERENCES group_plans(id)
+            FOREIGN KEY (plan_id) REFERENCES group_plans(id),
+            UNIQUE(member_id, plan_id, start_date)
         );
         """
         )
@@ -94,25 +118,22 @@ def seed_initial_plans(conn: sqlite3.Connection):
     Args:
         conn (sqlite3.Connection): The database connection object.
     """
-    plans_to_seed = [
-        ("Monthly - Unrestricted", 30, 100.0, "Monthly Unrestricted"),
-        ("3 Months - Unrestricted", 90, 270.0, "3 Months Unrestricted"),
-        ("Annual - Unrestricted", 365, 1000.0, "Annual Unrestricted"),
-    ]
+    # The global PLANS list is defined at the top of this file.
+    # Each tuple in PLANS is (name, duration_days, default_amount)
     try:
         cursor = conn.cursor()
-        for (
-            name,
-            duration_days,
-            default_amount,
-            display_name,
-        ) in plans_to_seed:
+        for name, duration_days, default_amount in PLANS:
+            display_name = f"{name} - {duration_days} days"
+            # Using INSERT OR IGNORE to prevent errors if a plan (based on unique display_name) already exists.
+            # is_active is set to 1 (True) by default for new plans.
             cursor.execute(
-                "INSERT OR IGNORE INTO group_plans (name, duration_days, default_amount, display_name) VALUES (?, ?, ?, ?)",
-                (name, duration_days, default_amount, display_name),
+                "INSERT OR IGNORE INTO group_plans (name, duration_days, default_amount, display_name, is_active) VALUES (?, ?, ?, ?, ?)",
+                (name, duration_days, default_amount, display_name, 1),
             )
         conn.commit()
-        print(f"Seeded {len(plans_to_seed)} initial plans.")
+        # The number of effectively seeded plans might be less than len(PLANS) if some already existed.
+        # For simplicity, we just state how many we attempted from the source list.
+        print(f"Attempted to seed/update {len(PLANS)} plans from the global PLANS list into group_plans table.")
     except sqlite3.Error as e:
         print(f"Error seeding initial plans: {e}")
 
