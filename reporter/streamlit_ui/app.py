@@ -326,27 +326,33 @@ def render_members_tab():
                     if not name or not phone:
                         st.warning("Name and Phone are required.")
                     else:
-                        member_id = api.add_member(name=name, phone=phone, email=email)
-                        if member_id:
-                            st.success(f"Member '{name}' added successfully with ID: {member_id}")
+                        try:
+                            member_id = api.add_member(name=name, phone=phone, email=email)
+                            if member_id: # Assuming add_member returns None for non-ValueError SQL errors
+                                st.success(f"Member '{name}' added successfully with ID: {member_id}")
+                                clear_member_form(clear_selection=True)
+                                st.rerun()
+                            else:
+                                st.error("Failed to add member due to an unexpected database issue.") # More specific message
+                        except ValueError as e:
+                            st.error(f"Error: {e}")
+                else:
+                    try:
+                        success = api.update_member(
+                            member_id=st.session_state.member_selected_id,
+                            name=name,
+                            phone=phone,
+                            email=email,
+                            is_active=is_active_form
+                        )
+                        if success:
+                            st.success(f"Member '{name}' updated successfully.")
                             clear_member_form(clear_selection=True)
                             st.rerun()
                         else:
-                            st.error("Failed to add member. Phone number might already exist or other error.")
-                else:
-                    success = api.update_member(
-                        member_id=st.session_state.member_selected_id,
-                        name=name,
-                        phone=phone,
-                        email=email,
-                        is_active=is_active_form
-                    )
-                    if success:
-                        st.success(f"Member '{name}' updated successfully.")
-                        clear_member_form(clear_selection=True)
-                        st.rerun()
-                    else:
-                        st.error("Failed to update member. Phone number might already exist or other error.")
+                            st.error("Failed to update member due to an unexpected database issue.") # More specific message
+                    except ValueError as e:
+                        st.error(f"Error: {e}")
             except ValueError as ve:
                  st.error(f"Validation error: {ve}")
             except Exception as e:
